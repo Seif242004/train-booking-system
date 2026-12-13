@@ -66,6 +66,12 @@ public class HttpChatCompletionsClient implements ChatCompletionsClient {
             body.putObject("stream_options").put("include_usage", true);
         }
         byte[] bytes = json.writeValueAsBytes(body);
+        // Boolean-only egress ledger verifies screening without retaining any prompt or contact value.
+        String wire = new String(bytes, StandardCharsets.UTF_8);
+        boolean emailDetected = java.util.regex.Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+").matcher(wire).find();
+        boolean phoneDetected = java.util.regex.Pattern.compile("(?<![0-9])(?:[0-9][ ()+-]*){10,15}(?![0-9])").matcher(wire).find();
+        LoggerFactory.getLogger(getClass()).atInfo().addKeyValue("emailDetected", emailDetected)
+                .addKeyValue("phoneDetected", phoneDetected).log("assistant_egress");
         if (bytes.length > 12 * 1024) throw new IOException("provider_input_limit");
         int reserved = bytes.length + 896;
         long day = limits.reserve(reserved);

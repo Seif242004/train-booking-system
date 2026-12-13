@@ -38,6 +38,21 @@ class PassengerToolsTest {
     }
 
     @Test
+    void oneRequestReusesStationCatalogueAcrossLookupsAndSearch() throws Exception {
+        when(gateway.read("/stations", "test-bearer")).thenReturn(json.readTree(
+                "[{\"code\":\"CAI\",\"name\":\"Cairo\",\"city\":\"Cairo\"},{\"code\":\"ALX\",\"name\":\"Alexandria\",\"city\":\"Alexandria\"}]"));
+        when(gateway.read("/trips?from=CAI&to=ALX&date=2027-01-01", "test-bearer"))
+                .thenReturn(json.readTree("{\"trips\":[]}"));
+        var request = tools.request("test-bearer");
+        request.stationMentions("train from Cairo to Alexandria");
+        request.read("search_stations", "{\"query\":\"Cairo\"}");
+        request.read("search_stations", "{\"query\":\"Alexandria\"}");
+        request.read("search_trips", "{\"from\":\"CAI\",\"to\":\"ALX\",\"date\":\"2027-01-01\"}");
+        verify(gateway, times(1)).read("/stations", "test-bearer");
+        verify(gateway, times(1)).read("/trips?from=CAI&to=ALX&date=2027-01-01", "test-bearer");
+    }
+
+    @Test
     void noTicketAdminFallbackWhenOwnershipFails() throws Exception {
         when(gateway.read("/bookings/41", "test-bearer")).thenThrow(new IOException("gateway_http_404"));
         assertThatThrownBy(() -> tools.read("ticket_link", "{\"bookingId\":41}", "test-bearer")).isInstanceOf(IOException.class);

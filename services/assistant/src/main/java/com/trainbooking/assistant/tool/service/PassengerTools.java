@@ -33,30 +33,52 @@ public class PassengerTools {
         this.json = json;
     }
 
+    public final class RequestContext {
+        private JsonNode stations;
+        private final String bearer;
+        private RequestContext(String bearer) { this.bearer = bearer; }
+        private JsonNode catalogue() throws IOException, InterruptedException {
+            if (stations == null) stations = PassengerTools.this.catalogue(bearer);
+            return stations;
+        }
+        public Card read(String operation, String arguments) throws IOException, InterruptedException {
+            return PassengerTools.this.read(operation, arguments, bearer, this);
+        }
+        public Card stationMentions(String message) throws IOException, InterruptedException {
+            return PassengerTools.this.stationMentions(message, this);
+        }
+    }
+
+    public RequestContext request(String bearer) { return new RequestContext(bearer); }
+
     public Card read(String operation, String arguments, String bearer) throws IOException, InterruptedException {
+        return request(bearer).read(operation, arguments);
+    }
+
+    private Card read(String operation, String arguments, String bearer, RequestContext context) throws IOException, InterruptedException {
         PassengerTool tool = PassengerTool.fromWire(operation);
         if (arguments.length() > 2_048) throw invalid();
         JsonNode args = parser.readTree(arguments);
         if (!args.isObject() || !args.propertyNames().equals(tool.argumentNames())) throw invalid();
         return switch (tool) {
-            case SEARCH_STATIONS -> stations(args, bearer);
-            case SEARCH_TRIPS -> trips(args, bearer);
+            case SEARCH_STATIONS -> stations(args, context);
+            case SEARCH_TRIPS -> trips(args, bearer, context);
             case TRIP_DETAILS, SEAT_MAP, FARE_QUOTE -> journey(tool, args, bearer);
             case MY_BOOKINGS -> bookings(bearer);
             case BOOKING_DETAILS, TICKET_LINK, CALENDAR_LINK -> booking(tool, args, bearer);
         };
     }
 
-    private Card stations(JsonNode args, String bearer) throws IOException, InterruptedException {
+    private Card stations(JsonNode args, RequestContext context) throws IOException, InterruptedException {
         String query = text(args, "query", "[\\p{L}\\p{M}0-9 .'-]{1,80}").toLowerCase(Locale.ROOT);
-        return stations(query, catalogue(bearer));
+        return stations(query, context.catalogue());
     }
 
     // Detect exact station/city mentions locally. Only the validated station codes enter the provider context.
-    public Card stationMentions(String message, String bearer) throws IOException, InterruptedException {
+    private Card stationMentions(String message, RequestContext context) throws IOException, InterruptedException {
         String input = message.toLowerCase(Locale.ROOT);
         var mentions = new java.util.TreeMap<Integer, java.util.List<JsonNode>>();
-        for (JsonNode source : catalogue(bearer)) {
+        for (JsonNode source : context.catalogue()) {
             for (String field : new String[]{"code", "name", "city"}) {
                 String term = source.path(field).asString("").toLowerCase(Locale.ROOT);
                 var match = java.util.regex.Pattern.compile(
@@ -96,14 +118,14 @@ public class PassengerTools {
         return result;
     }
 
-    private Card trips(JsonNode args, String bearer) throws IOException, InterruptedException {
+    private Card trips(JsonNode args, String bearer, RequestContext context) throws IOException, InterruptedException {
         String from = text(args, "from", "[A-Za-z0-9]{2,10}").toUpperCase(Locale.ROOT);
         String to = text(args, "to", "[A-Za-z0-9]{2,10}").toUpperCase(Locale.ROOT);
         String date = text(args, "date", "[0-9]{4}-[0-9]{2}-[0-9]{2}");
         try { LocalDate.parse(date); } catch (java.time.DateTimeException error) { throw invalid(); }
         if (from.equals(to)) throw invalid();
         Set<String> codes = new HashSet<>();
-        for (JsonNode station : catalogue(bearer)) codes.add(station.path("code").asString("").toUpperCase(Locale.ROOT));
+        for (JsonNode station : context.catalogue()) codes.add(station.path("code").asString("").toUpperCase(Locale.ROOT));
         if (!codes.contains(from) || !codes.contains(to)) throw invalid();
         JsonNode result = gateway.read("/trips?from=" + from + "&to=" + to + "&date=" + date, bearer);
         if (!result.path("trips").isArray()) throw new IOException("gateway_shape");

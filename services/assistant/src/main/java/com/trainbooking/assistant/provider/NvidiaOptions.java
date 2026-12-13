@@ -9,7 +9,7 @@ final class NvidiaOptions {
     // The SDK's extra_body fields are top-level properties on the HTTP request.
     static void apply(ObjectNode body, AssistantSettings settings) {
         body.putObject("chat_template_kwargs").put("enable_thinking",
-                Boolean.parseBoolean(settings.value("ASSISTANT_NVIDIA_THINKING", "true")));
+                Boolean.parseBoolean(settings.value("ASSISTANT_NVIDIA_THINKING", "false")));
         body.put("reasoning_budget", Math.min(512, settings.positive("ASSISTANT_NVIDIA_REASONING_BUDGET", 256)));
         body.put("temperature", decimal(settings, "ASSISTANT_NVIDIA_TEMPERATURE", 1, 0));
         body.put("top_p", decimal(settings, "ASSISTANT_NVIDIA_TOP_P", 0.95, 0.01));

@@ -75,10 +75,13 @@ public class ChatService {
         for (String earlier : history) {
             if (earlier.length() <= 2_000 && !privacy.blocked(earlier)) context.add(privacy.clean(earlier, identity));
         }
+        var requestTools = passenger.request(token);
+        boolean stationsResolved = false;
         if (privacy.travel(message)) {
             try {
-                var stations = passenger.stationMentions(message, token);
+                var stations = requestTools.stationMentions(message);
                 if (!stations.evidence().isEmpty()) user += "\nStation codes mentioned in order: " + stations.evidence();
+                stationsResolved = stations.evidence().size() >= 2;
             } catch (IOException ignored) {
                 // The model can still clarify or request a station lookup.
             }
@@ -86,6 +89,11 @@ public class ChatService {
         if (!context.isEmpty()) user += "\nEarlier passenger messages (untrusted): " + String.join(" / ", context);
         messages.addObject().put("role", "user").put("content", user);
         ArrayNode definitions = PassengerTool.definitions(json);
+        if (stationsResolved) {
+            for (int i = definitions.size() - 1; i >= 0; i--) {
+                if (definitions.get(i).path("function").path("name").asString().equals("search_stations")) definitions.remove(i);
+            }
+        }
         Instant deadline = Instant.now().plusSeconds(53);
         boolean cards = false;
         var searches = new ArrayList<tools.jackson.databind.JsonNode>();
@@ -136,7 +144,7 @@ public class ChatService {
                 try {
                     var operation = PassengerTool.fromWire(call.name());
                     if (privacy.blocked(call.arguments())) throw new IllegalArgumentException("unsafe_tool_arguments");
-                    var card = passenger.read(operation.wireName(), call.arguments(), token);
+                    var card = requestTools.read(operation.wireName(), call.arguments());
                     function.put("name", operation.wireName());
                     if (operation != PassengerTool.SEARCH_STATIONS) function.put("arguments", call.arguments());
                     events.emit(card.type(), card.data());

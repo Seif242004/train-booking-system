@@ -21,7 +21,13 @@ class ProviderInputTest {
     @Test
     void stripsIdentityBeforeEgress() {
         assertThat(input.clean("I am Jane Doe jane@example.invalid +20 112 345 6789. Find train on 2027-01-01", "Jane Doe"))
-                .contains("find train", "2027-01-01").doesNotContain("jane", "doe", "example", "6789");
+                .containsIgnoringCase("find train").contains("2027-01-01").doesNotContain("jane", "doe", "example", "6789");
+    }
+
+    @Test
+    void preservesUnfamiliarConversationalWords() {
+        assertThat(input.clean("Could you suggest a scenic overnight journey?", ""))
+                .contains("scenic overnight journey");
     }
 
     @Test

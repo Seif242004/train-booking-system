@@ -16,6 +16,77 @@ import { tripSearch } from './search.js';
 import { seatMap } from './seatmap.js';
 import { ticketPdf, ticketQr } from './ticket.js';
 
+// Keep the assistant's stream and deadlines local to these routes. The regular proxy buffers its response.
+function forwardAssistant(path, { streaming = false } = {}) {
+  return async (req, res) => {
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), streaming ? 65_000 : 5_000);
+    const disconnect = () => abort.abort();
+    res.once('close', disconnect);
+    try {
+      const base = process.env.ASSISTANT_UPSTREAM_URL ?? 'http://localhost:8086';
+      const headers = { authorization: req.headers.authorization };
+      if (streaming) headers['content-type'] = 'application/json';
+      const upstream = await fetch(new URL(path, base), {
+        method: req.method,
+        headers,
+        body: streaming ? req.body : undefined,
+        redirect: 'error',
+        signal: abort.signal,
+      });
+      if (!streaming && !upstream.ok) {
+        await upstream.body?.cancel();
+        res.set('Cache-Control', 'no-store').json({ available: false });
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') ?? '';
+      const retryAfter = upstream.headers.get('retry-after');
+      if (retryAfter && /^\d{1,4}$/.test(retryAfter)) res.set('Retry-After', retryAfter);
+      if (streaming && upstream.ok && !contentType.startsWith('text/event-stream')) {
+        await upstream.body?.cancel();
+        sendError(res, 502, 'assistant_unavailable', 'The assistant is unavailable right now.');
+        return;
+      }
+      res.status(upstream.status);
+      res.set('Cache-Control', 'no-store, no-transform');
+      res.set('Content-Type', contentType.startsWith('text/event-stream') ? 'text/event-stream; charset=utf-8' : 'application/json');
+      if (upstream.ok && streaming) {
+        res.set('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+      }
+      if (upstream.body) {
+        // Writable backpressure prevents an abandoned or slow tab from accumulating chunks.
+        for await (const chunk of upstream.body) {
+          if (!res.write(chunk)) {
+            await new Promise((resolve, reject) => {
+              const onDrain = () => { abort.signal.removeEventListener('abort', onAbort); resolve(); };
+              const onAbort = () => { res.off('drain', onDrain); reject(abort.signal.reason); };
+              if (abort.signal.aborted) onAbort();
+              else {
+                res.once('drain', onDrain);
+                abort.signal.addEventListener('abort', onAbort, { once: true });
+              }
+            });
+          }
+        }
+      }
+      res.end();
+    } catch {
+      if (res.destroyed) return;
+      if (res.headersSent) {
+        res.end('event: error\ndata: {"code":"assistant_unavailable"}\n\nevent: done\ndata: {}\n\n');
+      } else if (streaming) {
+        sendError(res, 503, 'assistant_unavailable', 'The assistant is unavailable right now.');
+      } else {
+        res.set('Cache-Control', 'no-store').json({ available: false });
+      }
+    } finally {
+      clearTimeout(timeout);
+      res.off('close', disconnect);
+    }
+  };
+}
+
 /**
  * Creates the Express app without starting it (server.js listens; the tests call this directly).
  * Order matters: CORS, then the access log, then the routes, then the 404 fallback, then the error handler.
@@ -140,6 +211,15 @@ export function createApp() {
     express.raw({ type: () => true, limit: '1mb' }),
     forwardTo(config.paymentUrl, '/webhooks/payment', { requestHeaders: ['content-type', 'stripe-signature'] }),
   );
+
+  // Assistant chat uses a bounded body and streams while the upstream is still responding.
+  app.get('/assistant/status', requireAuth, forwardAssistant('/assistant/status'));
+  app.post('/assistant/chat', requireAuth, express.raw({ type: 'application/json', limit: '32kb' }),
+    (error, _req, res, next) => error?.type === 'entity.too.large'
+      ? sendError(res, 413, 'input_limit', 'The chat request is too long.') : next(error),
+    (req, res, next) => Buffer.isBuffer(req.body)
+      ? next() : sendError(res, 415, 'invalid_input', 'Send an application/json body.'),
+    forwardAssistant('/assistant/chat', { streaming: true }));
 
   // Fallback: any path or method that no route above matched gets a JSON 404 (and is never forwarded anywhere).
   app.use((req, res) => {

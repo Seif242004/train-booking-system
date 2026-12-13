@@ -1,0 +1,162 @@
+[
+  {
+    "topic": "sign-in",
+    "language": "en"
+  },
+  {
+    "topic": "register",
+    "language": "ar"
+  },
+  {
+    "topic": "station",
+    "language": "en"
+  },
+  {
+    "topic": "search-date",
+    "language": "ar"
+  },
+  {
+    "topic": "cancelled-search",
+    "language": "en"
+  },
+  {
+    "topic": "times",
+    "language": "ar"
+  },
+  {
+    "topic": "currency",
+    "language": "en"
+  },
+  {
+    "topic": "segments-fare",
+    "language": "ar"
+  },
+  {
+    "topic": "class-fare",
+    "language": "en"
+  },
+  {
+    "topic": "standing-fare",
+    "language": "ar"
+  },
+  {
+    "topic": "segment-seat",
+    "language": "en"
+  },
+  {
+    "topic": "standing-capacity",
+    "language": "ar"
+  },
+  {
+    "topic": "held",
+    "language": "en"
+  },
+  {
+    "topic": "sweeper",
+    "language": "ar"
+  },
+  {
+    "topic": "race",
+    "language": "en"
+  },
+  {
+    "topic": "hold-start",
+    "language": "ar"
+  },
+  {
+    "topic": "hold-add",
+    "language": "en"
+  },
+  {
+    "topic": "standing-pick",
+    "language": "ar"
+  },
+  {
+    "topic": "deselect",
+    "language": "en"
+  },
+  {
+    "topic": "release-last",
+    "language": "ar"
+  },
+  {
+    "topic": "checkout",
+    "language": "en"
+  },
+  {
+    "topic": "checkout-clock",
+    "language": "ar"
+  },
+  {
+    "topic": "decline",
+    "language": "en"
+  },
+  {
+    "topic": "payment-wins",
+    "language": "ar"
+  },
+  {
+    "topic": "processing",
+    "language": "en"
+  },
+  {
+    "topic": "own-cancel",
+    "language": "ar"
+  },
+  {
+    "topic": "cutoff",
+    "language": "en"
+  },
+  {
+    "topic": "full-refund",
+    "language": "ar"
+  },
+  {
+    "topic": "refund-status",
+    "language": "en"
+  },
+  {
+    "topic": "unpaid-expiry",
+    "language": "ar"
+  },
+  {
+    "topic": "counter-cancel",
+    "language": "en"
+  },
+  {
+    "topic": "complimentary-cancel",
+    "language": "ar"
+  },
+  {
+    "topic": "counter-refund",
+    "language": "en"
+  },
+  {
+    "topic": "complimentary-refund",
+    "language": "ar"
+  },
+  {
+    "topic": "operator-hold",
+    "language": "en"
+  },
+  {
+    "topic": "bookings",
+    "language": "ar"
+  },
+  {
+    "topic": "ticket",
+    "language": "en"
+  },
+  {
+    "topic": "calendar",
+    "language": "ar"
+  },
+  {
+    "topic": "ticket-email",
+    "language": "en"
+  },
+  {
+    "topic": "ticket-cancel",
+    "language": "ar"
+  }
+]

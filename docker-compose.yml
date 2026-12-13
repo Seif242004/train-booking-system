@@ -304,6 +304,37 @@ services:
       MAIL_AUTH: ${MAIL_AUTH:-false}
       MAIL_STARTTLS: ${MAIL_STARTTLS:-false}
 
+  assistant:
+    profiles: ["dev"]
+    build:
+      context: .
+      dockerfile: infra/docker/spring.Dockerfile
+      args:
+        SERVICE: assistant
+    restart: unless-stopped
+    environment:
+      ASSISTANT_GATEWAY_URL: http://gateway:8080
+      ASSISTANT_BASE_URL: ${ASSISTANT_BASE_URL:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+      ASSISTANT_NVIDIA_THINKING: ${ASSISTANT_NVIDIA_THINKING:-true}
+      ASSISTANT_NVIDIA_REASONING_BUDGET: ${ASSISTANT_NVIDIA_REASONING_BUDGET:-256}
+      ASSISTANT_NVIDIA_TEMPERATURE: ${ASSISTANT_NVIDIA_TEMPERATURE:-1}
+      ASSISTANT_NVIDIA_TOP_P: ${ASSISTANT_NVIDIA_TOP_P:-0.95}
+      ASSISTANT_MESSAGES_PER_MINUTE: ${ASSISTANT_MESSAGES_PER_MINUTE:-6}
+      ASSISTANT_MESSAGES_PER_DAY: ${ASSISTANT_MESSAGES_PER_DAY:-60}
+      ASSISTANT_PROVIDER_CALLS_PER_MINUTE: ${ASSISTANT_PROVIDER_CALLS_PER_MINUTE:-12}
+      ASSISTANT_PROVIDER_CALLS_PER_DAY: ${ASSISTANT_PROVIDER_CALLS_PER_DAY:-300}
+      ASSISTANT_TOKEN_BUDGET_PER_DAY: ${ASSISTANT_TOKEN_BUDGET_PER_DAY:-250000}
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/train-booking/protocol/openid-connect/certs
+      OTEL_SERVICE_NAME: assistant
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://openobserve:5080/api/default
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_INSTRUMENTATION_JAVA_HTTP_CLIENT_ENABLED: "false"
+      OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES: "*"
+      OPENOBSERVE_USER: ${OPENOBSERVE_USER:?set OPENOBSERVE_USER in .env}
+      OPENOBSERVE_PASSWORD: ${OPENOBSERVE_PASSWORD:?set OPENOBSERVE_PASSWORD in .env}
+
   # The single entry point (port 8080). Verifies the Keycloak token, routes, composes the seat map and the search, proxies the WebSocket.
   gateway:
     build: { context: ., dockerfile: infra/docker/gateway.Dockerfile }
@@ -328,6 +359,7 @@ services:
       PAYMENT_URL: http://payment:8083
       TICKET_URL: http://ticket:8084
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?set INTERNAL_API_KEY in .env}
+      ASSISTANT_UPSTREAM_URL: http://assistant:8086
       OTEL_SERVICE_NAME: gateway
       OTEL_EXPORTER_OTLP_ENDPOINT: http://openobserve:5080/api/default
       OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf

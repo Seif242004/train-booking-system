@@ -1,0 +1,3 @@
+// A stand-alone Gradle build. It is deliberately NOT included in the root settings.gradle, so `./gradlew test` and the CI pipeline at the
+// repository root never see it (and never download Gatling).
+rootProject.name = 'load-tests'

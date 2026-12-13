@@ -1,0 +1,21 @@
+// Gatling load tests (Java DSL). Versions are pinned: the Gradle plugin 3.16.1 and Gatling 3.16.1 were both published on 2026-11-16.
+plugins {
+    id 'java'
+    id 'io.gatling.gradle' version '3.16.1'
+}
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+gatling {
+    // The load generator shares the machine with the whole stack, so its heap is kept modest.
+    // Gatling's log writer needs java.lang opened on JDK 17+ (setting jvmArgs replaces the plugin's defaults, so it is listed here).
+    jvmArgs = ['-server', '-Xms256m', '-Xmx1g', '-XX:+UseG1GC', '--add-opens=java.base/java.lang=ALL-UNNAMED']
+}

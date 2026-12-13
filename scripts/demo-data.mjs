@@ -3,6 +3,8 @@
 //   node scripts/demo-data.mjs reset-test-data [--dry-run]   remove what smoke, check and stress runs left behind (never users, never Keycloak)
 //   node scripts/demo-data.mjs seed-demo                      stations, lines, trains, trips (today + 14 days), demo bookings; safe to run again
 //   node scripts/demo-data.mjs reset-demo [--dry-run]         remove exactly what seed-demo made, and nothing else
+//   node scripts/demo-data.mjs refresh-demo [--dry-run]       keep the demo current: remove demo trips older than today (and their DEMO bookings), then run seed-demo so
+//                                                             there are always today + 14 future days; a trip that carries any non-demo booking is kept. Run it each day.
 //
 // The timetable (stations, trains, coaches, seats, routes, fares, trips, the cancelled showcase trip) is made through the Gateway's admin
 // endpoints, like the admin pages do. Direct database access is used ONLY for what the API cannot do: confirmed demo bookings on trips that
@@ -85,7 +87,7 @@ async function token() {
 
 // One call through the Gateway as the admin, with a 60 s timeout. Returns { status, body } without throwing on an HTTP error.
 async function call(method, path, body) {
-  const headers = { authorization: `Bearer ${await token()}` };
+  const headers = { authorization: `Bearer ${await token()}`, connection: 'close' }; // fresh connection per call: a pooled one went stale while sqlplus ran (UND_ERR_SOCKET)
   if (body !== undefined) headers['content-type'] = 'application/json';
   const res = await fetch(GW + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   const text = await res.text();
@@ -538,13 +540,15 @@ async function seedDemo() {
   }
   log(`  ${created.length} trips created, ${skipped} already there${pastRefused ? `, ${pastRefused} refused by the service (see above)` : ''}`);
 
-  // The cancelled showcase trip: the real whole-trip cancellation (it has no bookings, so it finishes at once).
+  // The cancelled showcase trip: the real whole-trip cancellation. It is first given complimentary demo bookings through the API, so the
+  // cancellation really cancels bookings and releases their seats (the worker handles them in turn; the loop below waits for it).
   const cancelDate = addDays(today, 2);
   const all = await must('list trips', call('GET', '/admin/trips'));
   const toCancel = all.find((t) => t.trainNumber === '633' && t.departureDate === cancelDate && (t.stops[0].departureTime ?? '').slice(11, 16) === '15:30');
   if (toCancel && toCancel.status !== 'CANCELLED') {
+    if (await waitForTripCopy(toCancel.id)) await fillTripApi(toCancel.id, 0.3, toCancel.stops.length);
     await must('cancel the showcase trip', call('POST', `/admin/trips/${toCancel.id}/cancel`, { reason: 'Demo: line closed for track works' }));
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 90; i += 1) {
       const r = await call('GET', `/admin/trips/${toCancel.id}/cancellation`);
       if (r.body?.status === 'CANCELLED') break;
       await sleep(1000);
@@ -703,6 +707,45 @@ async function resetDemo({ dryRun }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// refresh-demo: keep the demo data current relative to today
+// ---------------------------------------------------------------------------------------------------------------------------------
+// refresh-demo: (1) finds the demo trips (demo trains only) that departed before today; (2) KEEPS any of them that carries a booking which is
+// not demo data (a real or hand-made booking: such a trip is never touched); (3) deletes the DEMO bookings of the rest (with their payments,
+// tickets and emails, as reset-demo does) and then the trips THROUGH THE API so both services stay in step; (4) runs seed-demo, which adds the
+// missing days up to today + 14, today's showcase trips and the demo bookings. Counts go to the audit file in .local/ first; --dry-run stops there.
+async function refreshDemo({ dryRun }) {
+  requireDevStack();
+  const today = localParts(Date.now()).date;
+  const old = (await must('list trips', call('GET', '/admin/trips'))).filter((t) => DEMO_TRAIN_NUMBERS.includes(t.trainNumber) && t.departureDate < today);
+  const kept = new Set();
+  for (const c of chunked(old.map((t) => t.id))) {
+    rows('booking_seat', `select distinct trip_id from booking where trip_id in (${inList(c)}) and not ${DEMO_MARKER_SQL}`).forEach((id) => kept.add(Number(id)));
+  }
+  const stale = old.filter((t) => !kept.has(t.id));
+  const staleIds = stale.map((t) => t.id);
+  let bookingRows = [];
+  for (const c of chunked(staleIds)) {
+    bookingRows = bookingRows.concat(rows('booking_seat', `select id||'|'||trip_id||'|'||reference from booking where ${DEMO_MARKER_SQL} and trip_id in (${inList(c)})`).map((l) => l.split('|')));
+  }
+  const bookingIds = bookingRows.map((b) => Number(b[0]));
+  const references = bookingRows.map((b) => b[2]);
+  const counts = { today, oldDemoTrips: old.length, keptBecauseOfNonDemoBookings: kept.size, tripsToDelete: stale.length, demoBookingsToDelete: bookingIds.length };
+  writeAudit(dryRun ? 'refresh-demo-dryrun' : 'refresh-demo', { when: new Date().toISOString(), command: 'refresh-demo', dryRun, counts,
+    ids: { trips: staleIds, keptTrips: [...kept], bookings: bookingRows.map(([id, tripId, reference]) => ({ id: Number(id), tripId: Number(tripId), reference })) } });
+  log(`  ${JSON.stringify(counts)}`);
+  if (dryRun) { log('Dry run: nothing deleted.'); return; }
+  deleteBookings(bookingIds, references);
+  let removed = 0;
+  const refused = [];
+  for (const t of stale) {
+    const r = await call('DELETE', `/admin/trips/${t.id}`);
+    if (r.status === 204 || r.status === 404) removed += 1; else refused.push(`trip ${t.id}: ${r.status} ${r.body?.error?.code ?? ''}`);
+  }
+  log(`Removed ${bookingIds.length} demo bookings and ${removed} old demo trips.${refused.length ? ` Kept (refused by the service): ${refused.join('; ')}` : ''}`);
+  await seedDemo();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // verify (API only)
 // ---------------------------------------------------------------------------------------------------------------------------------
 // verify (API only, read-only): checks no duplicate stations or trips, every demo station and line (stops in order) exists, no test
@@ -747,12 +790,13 @@ try {
   if (command === 'reset-test-data') resetTestData({ dryRun });
   else if (command === 'seed-demo') await seedDemo();
   else if (command === 'reset-demo') await resetDemo({ dryRun });
+  else if (command === 'refresh-demo') await refreshDemo({ dryRun });
   else if (command === 'verify') process.exitCode = (await verify()) > 0 ? 1 : 0;
   else {
-    console.log('Usage: node scripts/demo-data.mjs <reset-test-data | seed-demo | reset-demo | verify> [--dry-run]');
+    console.log('Usage: node scripts/demo-data.mjs <reset-test-data | seed-demo | reset-demo | refresh-demo | verify> [--dry-run]');
     process.exitCode = 2;
   }
 } catch (err) {
-  console.error(String(err?.message ?? err));
+  console.error(String(err?.message ?? err), err?.cause ? `(${err.cause.code ?? err.cause.message})` : "");
   process.exitCode = 1;
 }

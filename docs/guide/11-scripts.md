@@ -6,7 +6,7 @@ They read the repository-root `.env` for passwords and the Stripe test key, and 
 | File | One line |
 |---|---|
 | `scripts/smoke-test.mjs` | End-to-end test of the running stack: real logins, real Stripe test payments, cancellations, emails, logs. 45 checks. |
-| `scripts/demo-data.mjs` | Four commands: `seed-demo`, `reset-demo`, `reset-test-data`, `verify`. |
+| `scripts/demo-data.mjs` | Five commands: `seed-demo`, `refresh-demo` (run daily: `node scripts/demo-data.mjs refresh-demo` drops demo trips older than today, keeps any trip with a non-demo booking, and re-seeds today + 14 days), `reset-demo`, `reset-test-data`, `verify`. |
 
 The shell scripts `infra/docker/entrypoint-java.sh` and `infra/oracle/init/01-create-schemas.sh` belong to the infrastructure chapter (10).
 

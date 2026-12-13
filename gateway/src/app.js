@@ -17,7 +17,7 @@ import { seatMap } from './seatmap.js';
 import { ticketPdf, ticketQr } from './ticket.js';
 
 // Keep the assistant's stream and deadlines local to these routes. The regular proxy buffers its response.
-function forwardAssistant(path, { streaming = false } = {}) {
+function forwardAssistant(path, { streaming = false, body = streaming } = {}) {
   return async (req, res) => {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), streaming ? 65_000 : 5_000);
@@ -26,15 +26,15 @@ function forwardAssistant(path, { streaming = false } = {}) {
     try {
       const base = process.env.ASSISTANT_UPSTREAM_URL ?? 'http://localhost:8086';
       const headers = { authorization: req.headers.authorization };
-      if (streaming) headers['content-type'] = 'application/json';
+      if (body) headers['content-type'] = 'application/json';
       const upstream = await fetch(new URL(path, base), {
         method: req.method,
         headers,
-        body: streaming ? req.body : undefined,
+        body: body ? req.body : undefined,
         redirect: 'error',
         signal: abort.signal,
       });
-      if (!streaming && !upstream.ok) {
+      if (path === '/assistant/status' && !upstream.ok) {
         await upstream.body?.cancel();
         res.set('Cache-Control', 'no-store').json({ available: false });
         return;
@@ -75,7 +75,7 @@ function forwardAssistant(path, { streaming = false } = {}) {
       if (res.destroyed) return;
       if (res.headersSent) {
         res.end('event: error\ndata: {"code":"assistant_unavailable"}\n\nevent: done\ndata: {}\n\n');
-      } else if (streaming) {
+      } else if (body) {
         sendError(res, 503, 'assistant_unavailable', 'The assistant is unavailable right now.');
       } else {
         res.set('Cache-Control', 'no-store').json({ available: false });
@@ -220,6 +220,17 @@ export function createApp() {
     (req, res, next) => Buffer.isBuffer(req.body)
       ? next() : sendError(res, 415, 'invalid_input', 'Send an application/json body.'),
     forwardAssistant('/assistant/chat', { streaming: true }));
+
+  // Confirmation is a separate authenticated browser request and cannot be invoked as a model tool.
+  for (const action of ['confirm', 'dismiss']) {
+    const path = '/assistant/proposals/' + action;
+    app.post(path, requireAuth, express.raw({ type: 'application/json', limit: '2kb' }),
+      (error, _req, res, next) => error?.type === 'entity.too.large'
+        ? sendError(res, 413, 'input_limit', 'The confirmation request is too long.') : next(error),
+      (req, res, next) => Buffer.isBuffer(req.body)
+        ? next() : sendError(res, 415, 'invalid_input', 'Send an application/json body.'),
+      forwardAssistant(path, { body: true }));
+  }
 
   // Fallback: any path or method that no route above matched gets a JSON 404 (and is never forwarded anywhere).
   app.use((req, res) => {

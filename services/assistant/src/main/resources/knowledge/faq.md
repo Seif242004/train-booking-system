@@ -77,4 +77,4 @@ Keywords: operator,cancel,hold
 English question: What happens to my hold when the operator cancels the trip?
 English answer: The system closes the trip for new picks and processes the release of active holds.
 Arabic question: ماذا يحدث لحجزي المؤقت إذا ألغى المشغّل الرحلة؟
-Arabic answer: يوقف النظام الاختيارات الجديدة ويعالج تحرير الحجوزات المؤقتة القائمة.
+Arabic answer: يوقف النظام الاختيارات الجديدة ويعالج إلغاء الحجز المؤقت.

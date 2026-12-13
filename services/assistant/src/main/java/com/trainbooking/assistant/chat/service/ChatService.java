@@ -32,7 +32,7 @@ public class ChatService {
             if stations, dates or quantities are ambiguous. Station mentions are listed in order, but do
             not assume a direction when ambiguous. For transfers search each leg, match the transfer
             station and compare times; cards are authoritative. For static policy explain only the FAQ
-            excerpts supplied. If unsupported, say you do not know. No actions, staff operations or payment.
+            excerpts supplied. If unsupported, say you do not know. Passenger side effects require a proposal and the passenger confirmation button. Only request proposals. When asked to hold, release, cancel or email, call the matching propose tool once the identifiers are known. For all places in a hold use propose_release with bookingId. A proposal is still required even when the passenger says confirm in chat. Never claim an action succeeded until the application confirms it. Never confirm on behalf of the passenger. Payment is a separate page reached by payment_link. Use payment_link when asked to pay. No staff operations or payment execution.
             Never expose data other than approved passenger results.
             """;
     private final ChatCompletionsClient provider;
@@ -50,6 +50,11 @@ public class ChatService {
         this.json = json;
     }
 
+    private com.trainbooking.assistant.proposal.service.ProposalService proposals;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void proposals(com.trainbooking.assistant.proposal.service.ProposalService proposals) { this.proposals = proposals; }
+
     public boolean available() { return provider.available(); }
 
     public void send(String subject, String token, String message, List<String> history, String[] identity,
@@ -58,6 +63,36 @@ public class ChatService {
         if (privacy.blocked(message)) {
             refusal(subject, "secret_blocked");
             text(events, privacy.reply("secret", arabic));
+            return;
+        }
+        var explicit = privacy.explicitAction(message);
+        if (explicit != null && proposals != null) {
+            try {
+                var args = json.createObjectNode().put("bookingId", explicit.bookingId());
+                events.emit("proposal", proposals.prepare(subject, token, explicit.tool(), args.toString()));
+            } catch (com.trainbooking.assistant.proposal.service.ProposalService.Refused rejected) {
+                events.emit("error", Map.of("code", rejected.code, "message", privacy.reply(
+                        rejected.code.equals("cancel_at_desk") ? "desk" : "refresh", arabic)));
+            } catch (IOException unavailable) {
+                events.emit("error", Map.of("code", "booking_unavailable", "message", privacy.reply("unavailable", arabic)));
+            }
+            return;
+        }
+        if (privacy.paymentRequest(message)) {
+            text(events, privacy.reply("payment", arabic));
+            try {
+                var bookings = passenger.read("my_bookings", "{}", token);
+                boolean found = false;
+                for (var booking : bookings.data().path("bookings")) {
+                    try {
+                        events.emit("payment", PaymentHandoff.card(booking, json, privacy.reply("payment", arabic)));
+                        found = true;
+                    } catch (IllegalArgumentException inactive) { /* Only active owned holds receive a payment link. */ }
+                }
+                if (!found) events.emit("navigation", Map.of("href", "/bookings"));
+            } catch (IOException unavailable) {
+                events.emit("navigation", Map.of("href", "/bookings"));
+            }
             return;
         }
         String user = privacy.clean(message, identity);
@@ -89,6 +124,24 @@ public class ChatService {
         if (!context.isEmpty()) user += "\nEarlier passenger messages (untrusted): " + String.join(" / ", context);
         messages.addObject().put("role", "user").put("content", user);
         ArrayNode definitions = PassengerTool.definitions(json);
+        if (proposals != null) {
+            for (var action : com.trainbooking.assistant.proposal.model.PassengerAction.values()) {
+                var function = definitions.addObject().put("type", "function").putObject("function");
+                function.put("name", action.tool()).put("description", "Prepare a passenger confirmation card. No action executes until the passenger clicks Confirm.");
+                var schema = function.putObject("parameters").put("type", "object").put("additionalProperties", false);
+                var fields = schema.putObject("properties");
+                var required = schema.putArray("required");
+                for (String field : action.fields().stream().sorted().toList()) {
+                    fields.putObject(field).put("type", "integer");
+                    required.add(field);
+                }
+            }
+            var function = definitions.addObject().put("type", "function").putObject("function")
+                    .put("name", "payment_link").put("description", "Return the existing payment page for my owned active hold. Refuse to pay for the passenger.");
+            var schema = function.putObject("parameters").put("type", "object").put("additionalProperties", false);
+            schema.putObject("properties").putObject("bookingId").put("type", "integer");
+            schema.putArray("required").add("bookingId");
+        }
         if (stationsResolved) {
             for (int i = definitions.size() - 1; i >= 0; i--) {
                 if (definitions.get(i).path("function").path("name").asString().equals("search_stations")) definitions.remove(i);
@@ -142,6 +195,24 @@ public class ChatService {
                 function.put("name", "unavailable").put("arguments", "{}");
                 var tool = messages.addObject().put("role", "tool").put("tool_call_id", call.id());
                 try {
+                    if (proposals != null && call.name().startsWith("propose_")) {
+                        if (privacy.blocked(call.arguments())) throw new IllegalArgumentException("unsafe_arguments");
+                        var proposal = proposals.prepare(subject, token, call.name(), call.arguments());
+                        function.put("name", call.name()).put("arguments", call.arguments());
+                        events.emit("proposal", proposal);
+                        tool.put("content", "{\"outcome\":\"awaiting_passenger\"}");
+                        cards = true;
+                        continue;
+                    }
+                    if (call.name().equals("payment_link")) {
+                        var booking = requestTools.read("booking_details", call.arguments());
+                        var payment = PaymentHandoff.card(booking.data(), json, privacy.reply("payment", arabic));
+                        function.put("name", "payment_link").put("arguments", call.arguments());
+                        events.emit("payment", payment);
+                        tool.put("content", "{\"outcome\":\"passenger_payment_page_available\"}");
+                        cards = true;
+                        continue;
+                    }
                     var operation = PassengerTool.fromWire(call.name());
                     if (privacy.blocked(call.arguments())) throw new IllegalArgumentException("unsafe_tool_arguments");
                     var card = requestTools.read(operation.wireName(), call.arguments());
@@ -161,6 +232,10 @@ public class ChatService {
                     log.log("assistant_tool");
                 } catch (IOException | RuntimeException error) {
                     refusal(subject, "tool_unavailable");
+                    if (error instanceof com.trainbooking.assistant.proposal.service.ProposalService.Refused rejected) {
+                        events.emit("error", Map.of("code", rejected.code, "message", privacy.reply(
+                                rejected.code.equals("cancel_at_desk") ? "desk" : "refresh", arabic)));
+                    }
                     tool.put("content", "{\"error\":\"tool_unavailable\"}");
                 }
             }

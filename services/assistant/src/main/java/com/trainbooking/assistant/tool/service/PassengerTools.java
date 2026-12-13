@@ -188,7 +188,7 @@ public class PassengerTools {
                 coaches.add(row);
             }
         }
-        if (map.path("myHold").isObject()) data.set("myHold", bookingView(map.path("myHold")));
+        if (map.path("myHold").isObject()) data.set("myHold", projectBooking(map.path("myHold")));
         return card(tool == PassengerTool.SEAT_MAP ? "seat_map" : "trip", data);
     }
 
@@ -199,7 +199,7 @@ public class PassengerTools {
         ArrayNode rows = data.putArray("bookings");
         for (JsonNode entry : list) {
             if (rows.size() == 5) break;
-            if (entry.path("booking").isObject()) rows.add(bookingView(entry.path("booking"))
+            if (entry.path("booking").isObject()) rows.add(projectBooking(entry.path("booking"))
                     .put("cancellable", entry.path("cancellable").asBoolean(false)));
         }
         return card("booking", data);
@@ -209,7 +209,7 @@ public class PassengerTools {
         long id = number(args, "bookingId", 1, 999_999_999_999L);
         JsonNode raw = gateway.read("/bookings/" + id, bearer);
         if (raw.path("id").asLong(-1) != id) throw new IOException("gateway_shape");
-        ObjectNode data = bookingView(raw);
+        ObjectNode data = projectBooking(raw);
         if (tool == PassengerTool.BOOKING_DETAILS) return card("booking", data);
         if (!data.path("status").asString("").equals("CONFIRMED")) throw new IOException("not_confirmed");
         if (tool == PassengerTool.CALENDAR_LINK) {
@@ -220,7 +220,7 @@ public class PassengerTools {
         return card("ticket", json.createObjectNode().put("bookingId", id).put("href", "/bookings/" + id + "/ticket"));
     }
 
-    private ObjectNode bookingView(JsonNode booking) {
+    public ObjectNode projectBooking(JsonNode booking) {
         ObjectNode out = copy(booking, "id", "status", "refundStatus", "tripId", "fromStop", "toStop", "amount", "currency",
                 "expiresAt", "serverTime", "paymentMethod");
         if ("PENDING_PAYMENT".equals(out.path("status").asString(""))) out.put("holdSeconds", 300);

@@ -26,6 +26,15 @@ before(async () => {
       res.setHeader('Content-Type', 'application/json').end('{"available":true}');
       return;
     }
+    if (req.url.startsWith('/assistant/proposals/')) {
+      let bytes = '';
+      req.on('data', chunk => { bytes += chunk; });
+      req.on('end', () => {
+        assert.equal(bytes, '{"proposalId":"opaque"}');
+        res.setHeader('Content-Type', 'application/json').end('{"outcome":"completed"}');
+      });
+      return;
+    }
     req.resume();
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.write('event: status\ndata: {"state":"working"}\n\n');
@@ -51,7 +60,7 @@ const headers = () => ({ authorization: 'Bearer ' + token, 'content-type': 'appl
 
 test('rejects anonymous callers, unregistered actions, and oversized chat bodies before forwarding', async () => {
   assert.equal((await request('/assistant/status')).status, 401);
-  assert.equal((await request('/assistant/proposals/confirm', { method: 'POST', headers: headers(), body: '{}' })).status, 404);
+  assert.equal((await request('/assistant/proposals/confirm', { method: 'POST', body: '{}' })).status, 401);
   assert.equal((await request('/assistant/chat', { method: 'POST', headers: headers(), body: 'a'.repeat(32769) })).status, 413);
   assert.equal(calls.length, 0);
 });
@@ -68,6 +77,19 @@ test('passes the passenger token and streams an event before upstream completion
   assert.equal((await reader.read()).done, true);
   assert.deepEqual(calls.map(call => call.path), ['/assistant/status', '/assistant/chat']);
   assert.equal(calls.at(-1).token, 'Bearer ' + token);
+});
+
+test('confirmation and dismissal forward their exact method, token and bounded body', async () => {
+  for (const action of ['confirm', 'dismiss']) {
+    const result = await request('/assistant/proposals/' + action, {
+      method: 'POST', headers: headers(), body: '{"proposalId":"opaque"}',
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), { outcome: 'completed' });
+    assert.equal(calls.at(-1).token, 'Bearer ' + token);
+    assert.equal(calls.at(-1).method, 'POST');
+    assert.equal(calls.at(-1).path, '/assistant/proposals/' + action);
+  }
 });
 
 test('disconnect cancels upstream work and failure stays local to the assistant', async () => {

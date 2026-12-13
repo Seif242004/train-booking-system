@@ -46,6 +46,21 @@ public class ProviderInput {
                 && Character.isLetter(cp));
     }
 
+    public record ExplicitAction(String tool, long bookingId) {}
+
+    public ExplicitAction explicitAction(String text) {
+        for (String tool : java.util.List.of("propose_release", "propose_cancel", "propose_email_ticket")) {
+            String expression = copy.getProperty(tool + ".pattern", "(?!)");
+            Matcher match = Pattern.compile(expression, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(text);
+            if (match.matches()) return new ExplicitAction(tool, Long.parseLong(match.group(1)));
+        }
+        return null;
+    }
+
+    public boolean paymentRequest(String text) {
+        return Pattern.compile("(?iu)" + copy.getProperty("payment.pattern")).matcher(text).find();
+    }
+
     public boolean travel(String text) { return travel.matcher(text).find(); }
 
     public boolean blocked(String raw) {

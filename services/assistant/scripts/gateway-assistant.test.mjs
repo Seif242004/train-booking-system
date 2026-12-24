@@ -107,3 +107,28 @@ test('disconnect cancels upstream work and failure stays local to the assistant'
   assert.deepEqual(await (await request('/assistant/status', { headers: headers() })).json(), { available: false });
   assert.equal((await request('/health')).status, 200);
 });
+
+// Looking up the name of a stopped container takes seconds, and Node resolves names on a few shared threads: a lookup per page view
+// kept the Gateway from reaching Booking (504). So one failed attempt answers for everybody for a while.
+test('an unreachable assistant is not contacted again for every page view', async () => {
+  let attempts = 0;
+  const dead = createServer();
+  dead.on('connection', socket => { attempts++; setTimeout(() => socket.destroy(), 100); });
+  process.env.ASSISTANT_UPSTREAM_URL = await listen(dead);
+  const { createApp } = await import('../../../gateway/src/app.js');
+  const other = createServer(createApp());
+  const address = await listen(other);
+  try {
+    const status = () => fetch(address + '/assistant/status', { headers: headers() }).then(response => response.json());
+    const answers = await Promise.all(Array.from({ length: 8 }, status));
+    answers.push(await status());
+    assert.ok(answers.every(answer => answer.available === false));
+    assert.equal((await fetch(address + '/assistant/chat', { method: 'POST', headers: headers(), body: '{"message":"hello"}' })).status, 503);
+    assert.equal(attempts, 1);
+  } finally {
+    for (const item of [dead, other]) {
+      item.closeAllConnections();
+      item.close();
+    }
+  }
+});

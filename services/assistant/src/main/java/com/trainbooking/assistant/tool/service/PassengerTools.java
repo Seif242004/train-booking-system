@@ -2,11 +2,19 @@ package com.trainbooking.assistant.tool.service;
 
 import com.trainbooking.assistant.tool.model.PassengerTool;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Pattern;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
@@ -23,6 +31,8 @@ public class PassengerTools {
             "CANCELLED", "ACTIVE", "PENDING_PAYMENT", "CONFIRMED", "ABANDONED", "EXPIRED", "CARD", "COUNTER",
             "COMPLIMENTARY", "NONE", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED", "MANUAL_REFUND_DUE",
             "REFUNDED_AT_COUNTER", "NOT_APPLICABLE", "SEAT", "STANDING", "EGP", "FIRST", "SECOND", "THIRD");
+    /** Arabic station names (locale.properties) and what they are called in the catalogue, which is in English. */
+    private static final Map<Pattern, String> ARABIC_NAMES = arabicNames();
     private final ObjectMapper parser = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private final PassengerGatewayClient gateway;
@@ -71,12 +81,13 @@ public class PassengerTools {
 
     private Card stations(JsonNode args, RequestContext context) throws IOException, InterruptedException {
         String query = text(args, "query", "[\\p{L}\\p{M}0-9 .'-]{1,80}").toLowerCase(Locale.ROOT);
+        if (query.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.ARABIC)) return stationMentions(query, context);
         return stations(query, context.catalogue());
     }
 
     // Detect exact station/city mentions locally. Only the validated station codes enter the provider context.
     private Card stationMentions(String message, RequestContext context) throws IOException, InterruptedException {
-        String input = message.toLowerCase(Locale.ROOT);
+        String input = catalogueNames(message).toLowerCase(Locale.ROOT);
         var mentions = new java.util.TreeMap<Integer, java.util.List<JsonNode>>();
         for (JsonNode source : context.catalogue()) {
             for (String field : new String[]{"code", "name", "city"}) {
@@ -92,6 +103,29 @@ public class PassengerTools {
         ArrayNode matched = json.createArrayNode();
         mentions.values().forEach(list -> list.forEach(matched::add));
         return stations("", matched);
+    }
+
+    private static Map<Pattern, String> arabicNames() {
+        var copy = new Properties();
+        try (var in = new ClassPathResource("knowledge/locale.properties").getInputStream()) {
+            copy.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+        } catch (IOException missing) {
+            throw new UncheckedIOException(missing);
+        }
+        var names = new LinkedHashMap<Pattern, String>();
+        for (String pair : copy.getProperty("stations.ar").split(";")) {
+            String[] parts = pair.strip().split("=");
+            // "and", "to", "in" and the article are written as one word with the name.
+            names.put(Pattern.compile("(?<!\\p{L})[\u0648\u0641]?(?:\u0644\u0644|[\u0628\u0644\u0643]?(?:\u0627\u0644)?)(?:" + parts[0] + ")(?!\\p{L})"), parts[1]);
+        }
+        return names;
+    }
+
+    // Replaces the names in place, so the order of the stations in the sentence is kept.
+    private static String catalogueNames(String message) {
+        String text = message.replaceAll("[\\u064B-\\u0652\\u0640]", "").replaceAll("[\u0623\u0625\u0622]", "\u0627").replace('\u0629', '\u0647').replace('\u0649', '\u064a');
+        for (var name : ARABIC_NAMES.entrySet()) text = name.getKey().matcher(text).replaceAll(name.getValue());
+        return text;
     }
 
     private Card stations(String query, JsonNode sourceList) {
@@ -145,7 +179,10 @@ public class PassengerTools {
         ObjectNode card = copy(result, "nextAvailableDate").put("from", from).put("to", to).put("date", date)
                 .put("truncated", result.path("trips").size() > 5);
         card.set("trips", rows);
-        return card("trip", card);
+        // The stops are for the passenger's card only: on a long route they alone take the model's input over its limit.
+        Card full = card("trip", card);
+        full.evidence().path("trips").forEach(row -> ((ObjectNode) row).remove("stops"));
+        return full;
     }
 
     private Card journey(PassengerTool tool, JsonNode args, String bearer) throws IOException, InterruptedException {

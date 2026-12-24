@@ -1,4 +1,5 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { AssistantMount } from '../assistant/AssistantMount';
 import { useAuth } from '../auth/AuthContext';
 import { backFor } from '../routes';
 import { BrandLogo } from './BrandLogo';
@@ -84,6 +85,7 @@ export function Layout() {
           )}
         </div>
       </main>
+      <AssistantMount />
       <SessionEnded />
       <footer className="site-footer on-dark">
         <div className="site-footer-inner">

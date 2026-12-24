@@ -53,6 +53,21 @@ class PassengerToolsTest {
     }
 
     @Test
+    void arabicStationNamesResolveToTheirCodes() throws Exception {
+        when(gateway.read("/stations", "test-bearer")).thenReturn(json.readTree("""
+                [{"code":"CAI","name":"Cairo (Ramses)","city":"Cairo"},{"code":"ASW","name":"Aswan","city":"Aswan"}]
+                """));
+        var request = tools.request("test-bearer");
+        assertThat(request.stationMentions("قطارات من القاهرة إلى أسوان").evidence().toString())
+                .isEqualTo("[{\"code\":\"CAI\"},{\"code\":\"ASW\"}]");
+        assertThat(request.read("search_stations", "{\"query\":\"القاهرة\"}").evidence().toString())
+                .isEqualTo("[{\"code\":\"CAI\"}]");
+        // Prefixes joined to the name and other spellings of the same letters.
+        assertThat(request.stationMentions("رحلة لاسوان من القاهره").evidence().toString()).isEqualTo("[{\"code\":\"ASW\"},{\"code\":\"CAI\"}]");
+        assertThat(request.stationMentions("أريد أقصر رحلة").evidence()).isEmpty();
+    }
+
+    @Test
     void noTicketAdminFallbackWhenOwnershipFails() throws Exception {
         when(gateway.read("/bookings/41", "test-bearer")).thenThrow(new IOException("gateway_http_404"));
         assertThatThrownBy(() -> tools.read("ticket_link", "{\"bookingId\":41}", "test-bearer")).isInstanceOf(IOException.class);

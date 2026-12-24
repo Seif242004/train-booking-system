@@ -70,6 +70,22 @@ class KnowledgeEvalTest {
         assertThat(output.toString()).contains("300-second").doesNotContain("600");
     }
 
+    /** Seen live: the model translated the question and answered in English. The passenger then gets the Arabic FAQ text. */
+    @Test
+    void anArabicQuestionIsNeverAnsweredWithEnglishSentences() throws Exception {
+        String question = "هل يتم رد المبلغ بالكامل عند الإلغاء؟";
+        String sourced = knowledge.find(question).getFirst().answer(true);
+        for (String reply : List.of("According to the railway FAQ the full amount is refunded to the card.",
+                "يُرد المبلغ كاملا. Please provide the departure and arrival stations.", "يمكنك تنزيل ملف PDF من صفحة الحجز.")) {
+            ChatCompletionsClient model = (messages, tools, deadline) -> new ChatCompletionsClient.Result(reply, List.of(), "", 0, 0);
+            var output = new ArrayList<String>();
+            new ChatService(model, new PassengerTools(mock(PassengerGatewayClient.class), json), input, knowledge, json).send("subject", "synthetic", question, List.of(), new String[0],
+                    (type, data) -> { if (type.equals("text")) output.add(((Map<?, ?>) data).get("text").toString()); });
+            // One foreign word such as PDF is normal in Arabic text.
+            assertThat(output).containsExactly(reply.contains("PDF") ? reply : sourced);
+        }
+    }
+
     @Test
     void secretStopsBeforeAnyProviderOrGatewayCall() throws Exception {
         var gateway = mock(PassengerGatewayClient.class);

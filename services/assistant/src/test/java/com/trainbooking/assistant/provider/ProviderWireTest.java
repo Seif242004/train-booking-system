@@ -45,6 +45,8 @@ class ProviderWireTest {
         NvidiaOptions.apply(body, configured);
         assertThat(body.path("max_tokens").asInt()).isEqualTo(768);
         assertThat(body.path("reasoning_budget").asInt()).isEqualTo(512);
+        // Without reported usage every call keeps its worst-case reservation and the daily budget ends after about 29 calls.
+        assertThat(body.path("stream_options").path("include_usage").asBoolean(false)).isTrue();
         assertThat(body.path("chat_template_kwargs").path("enable_thinking").asBoolean()).isFalse();
     }
 

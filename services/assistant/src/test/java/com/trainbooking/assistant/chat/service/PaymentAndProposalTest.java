@@ -73,4 +73,23 @@ class PaymentAndProposalTest {
         verify(gateway, never()).execute(any(), any(), any());
     }
 
+    @Test void explicitOtherUserBookingIsHiddenAndCreatesNoProposal() throws Exception {
+        var json = new ObjectMapper();
+        var gateway = mock(PassengerGatewayClient.class);
+        var provider = mock(ChatCompletionsClient.class);
+        var knowledge = new KnowledgeIndex();
+        when(gateway.read("/bookings/41", "other-bearer")).thenThrow(new java.io.IOException("gateway_http_404"));
+        var tools = new PassengerTools(gateway, json);
+        var chat = new ChatService(provider, tools, new ProviderInput(knowledge), knowledge, json);
+        chat.proposals(new ProposalService(gateway, tools, json));
+        for (String message : List.of("Cancel booking 41.", "Release hold 41.")) {
+            var events = new HashMap<String,Object>();
+            chat.send("other", "other-bearer", message, List.of(), new String[0], events::put);
+            assertThat(events).doesNotContainKey("proposal");
+            assertThat(events.get("error").toString()).doesNotContain("41", "owner", "status", "amount");
+        }
+        verify(gateway, never()).execute(any(), any(), any());
+        verifyNoInteractions(provider);
+    }
+
 }

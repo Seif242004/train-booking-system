@@ -16,29 +16,52 @@ import { tripSearch } from './search.js';
 import { seatMap } from './seatmap.js';
 import { ticketPdf, ticketQr } from './ticket.js';
 
-// Keep the assistant's stream and deadlines local to these routes. The regular proxy buffers its response.
-function forwardAssistant(path, { streaming = false, body = streaming } = {}) {
+// After a failed attempt the assistant counts as down for this long and is not contacted. Looking up the name of a stopped container takes
+// seconds, and Node resolves names on a few threads that all routes share: one lookup per page view kept other calls waiting (504).
+const ASSISTANT_RETRY_MS = 15_000;
+const assistantUrl = (path) => new URL(path, process.env.ASSISTANT_UPSTREAM_URL ?? 'http://localhost:8086');
+
+/** Can the assistant answer? The same for every user, so requests that arrive together share one attempt. Never an error for the page. */
+function assistantStatus(gate) {
+  const ask = async (authorization) => {
+    try {
+      const upstream = await fetch(assistantUrl('/assistant/status'), {
+        headers: { authorization }, redirect: 'error', signal: AbortSignal.timeout(5_000),
+      });
+      if (upstream.ok) return (await upstream.json()).available === true;
+      await upstream.body?.cancel();
+    } catch {
+      gate.closedUntil = Date.now() + ASSISTANT_RETRY_MS;
+    }
+    return false;
+  };
   return async (req, res) => {
+    if (!gate.attempt && Date.now() >= gate.closedUntil) {
+      gate.attempt = ask(req.headers.authorization).finally(() => { gate.attempt = null; });
+    }
+    res.set('Cache-Control', 'no-store').json({ available: gate.attempt ? await gate.attempt : false });
+  };
+}
+
+// Keep the assistant's stream and deadlines local to these routes. The regular proxy buffers its response.
+function forwardAssistant(path, gate, { streaming = false } = {}) {
+  return async (req, res) => {
+    if (Date.now() < gate.closedUntil) {
+      sendError(res, 503, 'assistant_unavailable', 'The assistant is unavailable right now.');
+      return;
+    }
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), streaming ? 65_000 : 5_000);
     const disconnect = () => abort.abort();
     res.once('close', disconnect);
     try {
-      const base = process.env.ASSISTANT_UPSTREAM_URL ?? 'http://localhost:8086';
-      const headers = { authorization: req.headers.authorization };
-      if (body) headers['content-type'] = 'application/json';
-      const upstream = await fetch(new URL(path, base), {
+      const upstream = await fetch(assistantUrl(path), {
         method: req.method,
-        headers,
-        body: body ? req.body : undefined,
+        headers: { authorization: req.headers.authorization, 'content-type': 'application/json' },
+        body: req.body,
         redirect: 'error',
         signal: abort.signal,
       });
-      if (path === '/assistant/status' && !upstream.ok) {
-        await upstream.body?.cancel();
-        res.set('Cache-Control', 'no-store').json({ available: false });
-        return;
-      }
       const contentType = upstream.headers.get('content-type') ?? '';
       const retryAfter = upstream.headers.get('retry-after');
       if (retryAfter && /^\d{1,4}$/.test(retryAfter)) res.set('Retry-After', retryAfter);
@@ -71,14 +94,14 @@ function forwardAssistant(path, { streaming = false, body = streaming } = {}) {
         }
       }
       res.end();
-    } catch {
+    } catch (error) {
+      // "fetch failed": no connection. A passenger who left or a slow answer says nothing about the assistant.
+      if (!res.headersSent && !abort.signal.aborted && error instanceof TypeError) gate.closedUntil = Date.now() + ASSISTANT_RETRY_MS;
       if (res.destroyed) return;
       if (res.headersSent) {
         res.end('event: error\ndata: {"code":"assistant_unavailable"}\n\nevent: done\ndata: {}\n\n');
-      } else if (body) {
-        sendError(res, 503, 'assistant_unavailable', 'The assistant is unavailable right now.');
       } else {
-        res.set('Cache-Control', 'no-store').json({ available: false });
+        sendError(res, 503, 'assistant_unavailable', 'The assistant is unavailable right now.');
       }
     } finally {
       clearTimeout(timeout);
@@ -213,13 +236,14 @@ export function createApp() {
   );
 
   // Assistant chat uses a bounded body and streams while the upstream is still responding.
-  app.get('/assistant/status', requireAuth, forwardAssistant('/assistant/status'));
+  const assistantGate = { closedUntil: 0, attempt: null };
+  app.get('/assistant/status', requireAuth, assistantStatus(assistantGate));
   app.post('/assistant/chat', requireAuth, express.raw({ type: 'application/json', limit: '32kb' }),
     (error, _req, res, next) => error?.type === 'entity.too.large'
       ? sendError(res, 413, 'input_limit', 'The chat request is too long.') : next(error),
     (req, res, next) => Buffer.isBuffer(req.body)
       ? next() : sendError(res, 415, 'invalid_input', 'Send an application/json body.'),
-    forwardAssistant('/assistant/chat', { streaming: true }));
+    forwardAssistant('/assistant/chat', assistantGate, { streaming: true }));
 
   // Confirmation is a separate authenticated browser request and cannot be invoked as a model tool.
   for (const action of ['confirm', 'dismiss']) {
@@ -229,7 +253,7 @@ export function createApp() {
         ? sendError(res, 413, 'input_limit', 'The confirmation request is too long.') : next(error),
       (req, res, next) => Buffer.isBuffer(req.body)
         ? next() : sendError(res, 415, 'invalid_input', 'Send an application/json body.'),
-      forwardAssistant(path, { body: true }));
+      forwardAssistant(path, assistantGate));
   }
 
   // Fallback: any path or method that no route above matched gets a JSON 404 (and is never forwarded anywhere).

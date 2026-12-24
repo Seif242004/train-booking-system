@@ -12,6 +12,7 @@ A microservices train booking system (e& SSP internship). Passengers search trip
 | Payment | Spring Boot, Stripe (test mode) | 8083 | [services/payment/](services/payment/) |
 | Ticket | Spring Boot, PDF and QR code | 8084 | [services/ticket/](services/ticket/) |
 | Notification | Spring Boot, SMTP | 8085 | [services/notification/](services/notification/) |
+| Passenger assistant (optional, profile `dev`) | Spring Boot, a hosted language model | 8086 | [services/assistant/](services/assistant/) |
 | Database | Oracle, one schema per service | 1521 | [infra/oracle/](infra/oracle/) |
 | Logs, traces, audit | OpenObserve | 5080 | [infra/docker/](infra/docker/) |
 | Dev only (profile `dev`) | Mailpit (catches emails, UI on 8025), Stripe CLI (forwards webhooks) | 8025, 1025 | |
@@ -29,7 +30,9 @@ Prerequisites: Docker. Everything else (Java, Node, Gradle) is inside the images
 
 The web app has help and policy pages (Help and FAQ, Cancellations and refunds, Terms of use, Privacy notice, Contact). The Terms and the Privacy notice are drafts for supervisor review. The Contact page shows `VITE_SUPPORT_EMAIL` (a build argument of the web app image; the default is a marked placeholder, `support@example.invalid`): set the real address before real use. The ticket PDF can be downloaded in the browser through the Gateway (`GET /bookings/{id}/ticket`), which therefore also needs `INTERNAL_API_KEY` (Compose passes it).
 
-Without `--profile dev` the stack runs without Mailpit and the Stripe CLI (point `MAIL_HOST` and the Stripe webhook at real ones).
+**Passenger assistant (optional).** Signed-in passengers can ask about trains, prices and their bookings in English or Arabic, and prepare a hold, release, cancellation or ticket email that they confirm themselves. It cannot pay. It starts with the dev profile and needs `ASSISTANT_BASE_URL`, `ASSISTANT_MODEL` and `ASSISTANT_API_KEY` in `.env`; without them, or when it is stopped (`docker compose --profile dev stop assistant`), the site shows a short message and everything else works. Questions are sent to the configured provider: see [services/assistant/README.md](services/assistant/README.md) for the limits and [docs/design/ASSISTANT.md](docs/design/ASSISTANT.md) for the design.
+
+Without `--profile dev` the stack runs without Mailpit, the assistant and the Stripe CLI (point `MAIL_HOST` and the Stripe webhook at real ones).
 
 `docker compose down` stops it; `docker compose down -v` also deletes the databases and the OpenObserve data.
 
@@ -71,6 +74,7 @@ Start only the infrastructure (`docker compose --profile dev up -d oracle keyclo
 ## Tests
 
 - `./gradlew test` runs the Spring services' tests. The database tests need the `*_test` schemas (optional, see `.env.example`) and are reported as SKIPPED without them.
+- `node --test services/assistant/scripts/gateway-assistant.test.mjs` checks the assistant routes of the Gateway (no key needed).
 - `cd gateway && npm test` and `cd frontend && npm run build` (type-check and build).
 - `node scripts/smoke-test.mjs` runs the whole journey against the running stack, through the Gateway, with real Keycloak logins, the Stripe sandbox's test cards, Mailpit and OpenObserve: it builds a trip, holds and pays seats (success card, declined card, 3D Secure), cancels as passenger and as admin, cancels a whole trip, issues a counter booking (existing account) and a complimentary one (walk-in) as an admin and cancels them, and checks the audit trail and traces in OpenObserve. It removes its own data at the end.
 

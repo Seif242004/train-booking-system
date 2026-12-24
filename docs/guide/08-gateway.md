@@ -15,7 +15,7 @@ The Gateway has no database, no sessions, no login page and never sees a passwor
 with PKCE). The Gateway only downloads Keycloak's **public keys** (JWKS, a list of keys) to verify tokens.
 
 - Port **8080** (`PORT`). Node.js 22 and Express 5. No proxy library: forwarding uses Node's built-in `fetch`.
-- Calls: Train & Schedule (8081), Booking & Seat (8082), Payment (8083, webhook only), Ticket (8084, internal key), Keycloak (keys), OpenObserve.
+- Calls: Train & Schedule (8081), Booking & Seat (8082), Payment (8083, webhook only), Ticket (8084, internal key), the optional Assistant (8086), Keycloak (keys), OpenObserve.
 
 ## Folder structure
 ```
@@ -84,6 +84,9 @@ gateway/
 | `ANY /bookings` (and below) | any user | Forward to Booking & Seat: pick, release, hold, payment, cancel, my bookings, resend ticket. Booking checks the owner and answers 404 for other users. |
 | `ANY /admin/bookings` (and below) | ADMIN | Forward to Booking & Seat: support search, one booking, admin cancel, counter and complimentary issue. |
 | `POST /webhooks/payment` | none (Stripe signature) | Forward to Payment with the raw body; only `Content-Type` and `Stripe-Signature` are passed. |
+| `GET /assistant/status` | any user | Is the optional assistant ready? `200 { "available": false }` when it is down or has no key. |
+| `POST /assistant/chat` | any user | Forward to the assistant and **stream** its answer (`text/event-stream`), see below. |
+| `POST /assistant/proposals/confirm`, `/dismiss` | any user | Forward the passenger's click on a confirmation card. |
 | `WebSocket /ws` | any user (token in the subprotocol) | Proxy to Booking & Seat (see below). |
 | anything else | n/a | `404 not_found`. |
 
@@ -134,6 +137,19 @@ on `TAKEN`, the hold expiry only on `HELD`; an unknown seat is `TAKEN`. Answer i
 5. Fetch `/internal/tickets/{id}/pdf` (or `/qr`) from Ticket with the **internal key** (the user token is not sent). A `404` there means "not made yet": `409 ticket_not_ready`.
 6. Send the bytes with `attachment` (PDF) and `private, no-store`. The file name uses only letters, digits, `-` and `_`.
 
+### Passenger assistant (`forwardAssistant` in `app.js`)
+The assistant is optional, so nothing else depends on it: no other route calls it and it is not part of `/health`.
+1. Only the four exact routes above exist. A chat body may have at most 32 KB, a confirmation 2 KB. The caller's token is passed on and the assistant checks it again.
+2. The generic forwarder waits for the whole answer, which would hide the streaming. This one sends the headers at once and passes on every chunk as it
+   arrives (server-sent events over a `POST`, because the browser's `EventSource` cannot send a token). It waits when the browser reads slowly.
+3. When the browser leaves, the request to the assistant is cancelled, which also stops the model call.
+4. Before the stream starts, a failure is the normal JSON error (`502` or `503 assistant_unavailable`). After that the status is already sent, so the stream ends
+   with an `error` event and `done`. An outage never reaches another route.
+5. After a failed connection the assistant counts as down for 15 seconds and is not contacted (`assistantStatus`, `assistantGate`). Looking up the name of a stopped
+   container takes seconds, and Node resolves names on a few threads that all routes share, so a lookup per page view made other calls time out.
+
+The assistant reads trips and bookings by calling this Gateway with the passenger's own token, so it can do nothing that the passenger could not do.
+
 ### WebSocket (`wsproxy.js`)
 Browsers cannot set headers on a WebSocket and the URL must stay out of logs, so the token travels as a subprotocol:
 `new WebSocket(url, ['v12.stomp', 'access_token.<jwt>'])`. On the HTTP `upgrade` event the Gateway: accepts only path `/ws` (`404`), method GET with `Upgrade: websocket`
@@ -155,6 +171,7 @@ and posts batches of up to 200 every 2 s to the stream `gateway`; on failure the
 | `KEYCLOAK_JWKS_URI` | where the keys are fetched (in Docker the Keycloak service name) |
 | `CORS_ORIGIN` | the only allowed browser origin, also the only WebSocket origin |
 | `TRAIN_SCHEDULE_URL`, `BOOKING_SEAT_URL`, `PAYMENT_URL`, `TICKET_URL` | service addresses |
+| `ASSISTANT_UPSTREAM_URL` | address of the optional assistant (default `http://localhost:8086`) |
 | `INTERNAL_API_KEY` | secret shared with the services; used only towards Ticket (set in `.env`, never in code) |
 | `OPENOBSERVE_URL`, `OPENOBSERVE_USER`, `OPENOBSERVE_PASSWORD` | log shipping (off when empty) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` | trace export (off when empty) |
@@ -163,7 +180,7 @@ and posts batches of up to 200 every 2 s to the stream `gateway`; on failure the
 ## Tests
 `npm test` runs the Node built-in runner on `test/*.test.js`. Services are replaced by small throwaway HTTP servers, so real `fetch` calls, headers and timeouts are exercised.
 Token verification needs Keycloak, so route tests check the refusals that happen before keys are needed (no token, garbage token) and use a fake `authenticate` where
-a role is needed. Test count: about 60 `test(...)` cases across 10 files.
+a role is needed. The assistant routes have their own file, `services/assistant/scripts/gateway-assistant.test.mjs`. Test count: about 60 `test(...)` cases across 10 files.
 
 ## Known limits
 - `getJson` is copied in `seatmap.js`, `board.js` and `ticket.js`, and the "relay a 4xx, else 502" block is repeated; a shared helper would remove it.

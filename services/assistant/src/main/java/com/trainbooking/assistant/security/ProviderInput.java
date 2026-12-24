@@ -21,6 +21,7 @@ public class ProviderInput {
     private static final Pattern DATE = Pattern.compile("(?<!\\p{Nd})[0-9]{4}-[0-9]{2}-[0-9]{2}(?!\\p{Nd})");
     private static final Pattern TOKEN = Pattern.compile("(?i)(?:bearer\\s+\\S+|(?:sk|nvapi)[-_][a-z0-9_-]{8,}|[a-z0-9_+/=.\\-]{24,})");
     private static final Pattern URL = Pattern.compile("(?i)(?:[a-z][a-z0-9+.-]*://|mailto:|www\\.|/(?:admin|assistant|bookings|trips|internal)(?:/|\\b)|\\b[a-z0-9-]+\\.(?:com|org|net|io|ai|gov|eg)\\b)");
+    private static final Pattern ENGLISH_SENTENCE = Pattern.compile("(?:[A-Za-z][A-Za-z'\u2019-]*[ ,]+){3}[A-Za-z]");
     private static final Pattern NUMERIC = Pattern.compile("\\p{Nd}+(?:[.,:/+\\-]\\p{Nd}+)*");
     private static final Pattern LIVE_VALUE = Pattern.compile(
             "(?iu)\\p{Nd}{1,2}:\\p{Nd}{2}|\\p{Nd}{4}-\\p{Nd}{2}-\\p{Nd}{2}"
@@ -102,6 +103,11 @@ public class ProviderInput {
         Set<String> allowed = NUMERIC.matcher(canonical(evidence)).results().map(java.util.regex.MatchResult::group)
                 .collect(java.util.stream.Collectors.toSet());
         return NUMERIC.matcher(canonical(candidate)).results().allMatch(number -> allowed.contains(number.group()));
+    }
+
+    /** False for an Arabic answer with an English sentence in it (four Latin words in a row). Single words such as PDF are normal. */
+    public boolean inLanguage(String candidate, boolean arabic) {
+        return !arabic || !ENGLISH_SENTENCE.matcher(candidate).find();
     }
 
     private static String canonical(String text) {

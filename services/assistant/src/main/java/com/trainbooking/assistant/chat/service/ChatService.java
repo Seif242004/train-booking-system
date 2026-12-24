@@ -175,7 +175,7 @@ public class ChatService {
                     unknown(events, arabic);
                     return;
                 }
-                if (privacy.grounded(result.content(), faq)) text(events, result.content());
+                if (privacy.grounded(result.content(), faq) && privacy.inLanguage(result.content(), arabic)) text(events, result.content());
                 else if (!matches.isEmpty()) text(events, matches.getFirst().answer(arabic));
                 else unknown(events, arabic);
                 return;

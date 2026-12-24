@@ -14,6 +14,8 @@ final class NvidiaOptions {
         body.put("temperature", decimal(settings, "ASSISTANT_NVIDIA_TEMPERATURE", 1, 0));
         body.put("top_p", decimal(settings, "ASSISTANT_NVIDIA_TOP_P", 0.95, 0.01));
         body.put("max_tokens", 768);
+        // The last chunk then carries the real token counts, which replace the worst-case reservation in the daily budget.
+        body.putObject("stream_options").put("include_usage", true);
     }
 
     private static double decimal(AssistantSettings settings, String field, double fallback, double min) {
